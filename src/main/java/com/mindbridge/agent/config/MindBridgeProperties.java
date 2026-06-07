@@ -17,6 +17,7 @@ public class MindBridgeProperties {
     private final Chat chat = new Chat();
     private final Embedding embedding = new Embedding();
     private final Knowledge knowledge = new Knowledge();
+    private final RagEval ragEval = new RagEval();
     private final Mcp mcp = new Mcp();
 
     public Ai getAi() {
@@ -33,6 +34,10 @@ public class MindBridgeProperties {
 
     public Knowledge getKnowledge() {
         return knowledge;
+    }
+
+    public RagEval getRagEval() {
+        return ragEval;
     }
 
     public Mcp getMcp() {
@@ -253,6 +258,59 @@ public class MindBridgeProperties {
         }
     }
 
+    public static class RagEval {
+        /** 是否在启动后运行 RAG 检索评测。 */
+        private boolean enabled;
+        /** 评测集 JSON 路径，支持 classpath: 或文件系统路径。 */
+        private String dataset = "classpath:rag-eval/mindbridge-rag-eval.json";
+        /** 评测 TopK。 */
+        private int topK = 4;
+        /** 是否在评测完成后退出应用，便于命令行/CI 单独跑评测。 */
+        private boolean exitAfterRun;
+        /** JSON 报告输出路径，留空则只打印控制台摘要。 */
+        private String outputPath = "target/rag-eval-report.json";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getDataset() {
+            return dataset;
+        }
+
+        public void setDataset(String dataset) {
+            this.dataset = dataset;
+        }
+
+        public int getTopK() {
+            return topK;
+        }
+
+        public void setTopK(int topK) {
+            this.topK = topK;
+        }
+
+        public boolean isExitAfterRun() {
+            return exitAfterRun;
+        }
+
+        public void setExitAfterRun(boolean exitAfterRun) {
+            this.exitAfterRun = exitAfterRun;
+        }
+
+        public String getOutputPath() {
+            return outputPath;
+        }
+
+        public void setOutputPath(String outputPath) {
+            this.outputPath = outputPath;
+        }
+    }
+
     public static class Mcp {
         private final Excel excel = new Excel();
         private final Email email = new Email();
@@ -267,7 +325,7 @@ public class MindBridgeProperties {
     }
 
     public static class Excel {
-        /** Excel 写入模式：local 或 http。 */
+        /** Excel 写入模式：local、http 或 mcp。 */
         private String mode = "local";
         private String url = "http://localhost:8081";
         private String localPath = "./data/mindbridge-reports.xlsx";
@@ -298,12 +356,14 @@ public class MindBridgeProperties {
     }
 
     public static class Email {
-        /** 邮件预警模式：log、smtp 或 http。 */
+        /** 邮件预警模式：log、smtp、http 或 mcp。 */
         private String mode = "log";
         private String url = "http://localhost:8082";
         private String from = "mindbridge@example.com";
         private List<String> recipients = new ArrayList<>(List.of("counselor@example.com"));
         private int maxRetries = 2;
+        /** MCP Server 收到 send_risk_alert 工具调用后实际投递方式：log 或 smtp。 */
+        private String mcpServerDeliveryMode = "log";
 
         public String getMode() {
             return mode;
@@ -343,6 +403,14 @@ public class MindBridgeProperties {
 
         public void setMaxRetries(int maxRetries) {
             this.maxRetries = maxRetries;
+        }
+
+        public String getMcpServerDeliveryMode() {
+            return mcpServerDeliveryMode;
+        }
+
+        public void setMcpServerDeliveryMode(String mcpServerDeliveryMode) {
+            this.mcpServerDeliveryMode = mcpServerDeliveryMode;
         }
     }
 }

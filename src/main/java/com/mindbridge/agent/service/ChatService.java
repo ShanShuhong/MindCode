@@ -17,13 +17,12 @@ import com.mindbridge.agent.repository.UserAccountRepository;
 import com.mindbridge.agent.service.ai.AiClient;
 import com.mindbridge.agent.service.ai.AiMessage;
 import com.mindbridge.agent.service.ai.PromptTemplates;
-import com.mindbridge.agent.service.knowledge.KnowledgeService;
 import com.mindbridge.agent.service.knowledge.SearchResult;
+import com.mindbridge.agent.service.agent.AgentRunResult;
+import com.mindbridge.agent.service.agent.AgentRuntimeService;
 import com.mindbridge.agent.service.memory.ShortTermMemoryService;
-import com.mindbridge.agent.service.memory.ShortTermMemoryService.MemoryMessage;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.codec.ServerSentEvent;
@@ -36,7 +35,8 @@ import reactor.core.scheduler.Schedulers;
 /**
  * 学生聊天主流程服务。
  *
- * <p>负责会话管理、Redis 短期记忆、MySQL 长期记忆、意图分类、RAG 检索、模型流式调用和后台报告触发。</p>
+ * <p>负责会话落库、模型流式调用和后台报告触发；意图路由、记忆读取、RAG 与风险评估
+ * 由 AgentRuntimeService 中的多 Agent loop 完成。</p>
  */
 public class ChatService {
 
@@ -45,12 +45,10 @@ public class ChatService {
     private final ChatMessageRepository chatMessageRepository;
     private final PsychologicalReportRepository reportRepository;
     private final MindBridgeProperties properties;
-    private final IntentClassifier intentClassifier;
-    private final PsychologicalAssessmentService assessmentService;
-    private final KnowledgeService knowledgeService;
     private final ToolOrchestrationService toolOrchestrationService;
     private final PrivacySanitizer privacySanitizer;
     private final ShortTermMemoryService shortTermMemoryService;
+    private final AgentRuntimeService agentRuntimeService;
     private final AiClient aiClient;
 
     public ChatService(
@@ -59,12 +57,10 @@ public class ChatService {
             ChatMessageRepository chatMessageRepository,
             PsychologicalReportRepository reportRepository,
             MindBridgeProperties properties,
-            IntentClassifier intentClassifier,
-            PsychologicalAssessmentService assessmentService,
-            KnowledgeService knowledgeService,
             ToolOrchestrationService toolOrchestrationService,
             PrivacySanitizer privacySanitizer,
             ShortTermMemoryService shortTermMemoryService,
+            AgentRuntimeService agentRuntimeService,
             AiClient aiClient
     ) {
         this.userAccountRepository = userAccountRepository;
@@ -72,12 +68,10 @@ public class ChatService {
         this.chatMessageRepository = chatMessageRepository;
         this.reportRepository = reportRepository;
         this.properties = properties;
-        this.intentClassifier = intentClassifier;
-        this.assessmentService = assessmentService;
-        this.knowledgeService = knowledgeService;
         this.toolOrchestrationService = toolOrchestrationService;
         this.privacySanitizer = privacySanitizer;
         this.shortTermMemoryService = shortTermMemoryService;
+        this.agentRuntimeService = agentRuntimeService;
         this.aiClient = aiClient;
     }
 
@@ -97,35 +91,20 @@ public class ChatService {
         UserAccount user = userAccountRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         ChatSession session = resolveSession(user, request.sessionId(), input);
-        List<AiMessage> previousHistory = recentModelHistory(session);
+        AgentRunResult agentRun = agentRuntimeService.run(user, session, input, modelInput);
         saveMessage(user, session, MessageRole.USER, input);
 
-        List<AiMessage> modelHistory = withCurrentUser(previousHistory, modelInput);
-        IntentType intent = intentClassifier.classify(modelInput, modelHistory);
-        PsychologyAssessment assessment = null;
-        List<SearchResult> retrieved = List.of();
         PsychologicalReport report = null;
-
-        // 普通聊天不进入心理评估和 RAG，避免把学习/生活问题强行变成测评。
-        if (intent != IntentType.CHAT) {
-            retrieved = knowledgeService.retrieve(modelInput, properties.getKnowledge().getTopK());
-            assessment = assessmentService.assess(modelInput, modelHistory);
-            // 明确危险意图优先按高风险处理，防止模型评估偏保守导致预警漏触发。
-            if (intent == IntentType.RISK && assessment.risk() != RiskLevel.HIGH) {
-                assessment = new PsychologyAssessment(
-                        assessment.emotion(),
-                        Math.max(assessment.emotionScore(), 4.0),
-                        RiskLevel.HIGH,
-                        assessment.confidence(),
-                        assessment.summary());
-            }
-            report = saveReport(user, session, input, intent, assessment);
+        if (agentRun.requiresReport()) {
+            report = saveReport(user, session, input, agentRun.intent(), agentRun.assessment());
         }
 
-        RiskLevel riskLevel = assessment == null ? RiskLevel.LOW : assessment.risk();
-        List<AiMessage> messages = buildMessages(user, intent, riskLevel, retrieved, modelHistory);
+        RiskLevel riskLevel = agentRun.riskLevel() == null ? RiskLevel.LOW : agentRun.riskLevel();
+        List<AiMessage> messages = agentRun.responseMessages().isEmpty()
+                ? buildMessages(user, agentRun.intent(), riskLevel, agentRun.retrievedKnowledge(), agentRun.modelHistory())
+                : agentRun.responseMessages();
         Long reportId = report == null ? null : report.getId();
-        return new PreparedConversation(user, session, intent, riskLevel, messages, reportId);
+        return new PreparedConversation(user, session, agentRun.intent(), riskLevel, messages, reportId);
     }
 
     private Flux<ServerSentEvent<ChatStreamEvent>> streamPrepared(PreparedConversation prepared) {
@@ -224,60 +203,9 @@ public class ChatService {
         return messages;
     }
 
-    private List<ChatMessage> recentHistory(ChatSession session) {
-        List<ChatMessage> history = chatMessageRepository.findTop20BySession_IdOrderByCreatedAtDesc(session.getId());
-        Collections.reverse(history);
-        return history;
-    }
-
-    private List<AiMessage> recentModelHistory(ChatSession session) {
-        List<MemoryMessage> redisHistory = shortTermMemoryService.recent(session.getPublicId());
-        if (!redisHistory.isEmpty()) {
-            return redisHistory.stream()
-                    .map(this::toAiMessage)
-                    .toList();
-        }
-
-        // Redis 中没有短期记忆时，从 MySQL 长期记忆恢复最近 10 轮上下文。
-        List<ChatMessage> databaseHistory = recentHistory(session);
-        shortTermMemoryService.refresh(session.getPublicId(), databaseHistory.stream()
-                .map(message -> new MemoryMessage(message.getRole(), message.getContent()))
-                .toList());
-        return databaseHistory.stream()
-                .map(this::toAiMessage)
-                .toList();
-    }
-
-    private List<AiMessage> withCurrentUser(List<AiMessage> previousHistory, String currentInput) {
-        List<AiMessage> history = new ArrayList<>(previousHistory);
-        history.add(AiMessage.user(currentInput));
-        int limit = messageWindowLimit();
-        return history.stream()
-                .skip(Math.max(0, history.size() - limit))
-                .toList();
-    }
-
     private int messageWindowLimit() {
         // history-limit 以轮次理解，这里乘 2 保留用户和助手两侧消息。
         return Math.max(2, properties.getChat().getHistoryLimit() * 2);
-    }
-
-    private AiMessage toAiMessage(ChatMessage chatMessage) {
-        String content = privacySanitizer.sanitize(chatMessage.getContent());
-        return switch (chatMessage.getRole()) {
-            case ASSISTANT -> AiMessage.assistant(content);
-            case SYSTEM -> AiMessage.system(content);
-            case USER -> AiMessage.user(content);
-        };
-    }
-
-    private AiMessage toAiMessage(MemoryMessage memoryMessage) {
-        String content = privacySanitizer.sanitize(memoryMessage.content());
-        return switch (memoryMessage.role()) {
-            case ASSISTANT -> AiMessage.assistant(content);
-            case SYSTEM -> AiMessage.system(content);
-            case USER -> AiMessage.user(content);
-        };
     }
 
     private ServerSentEvent<ChatStreamEvent> event(String name, ChatStreamEvent data) {
