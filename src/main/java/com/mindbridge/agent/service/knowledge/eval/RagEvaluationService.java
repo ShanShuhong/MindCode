@@ -43,6 +43,7 @@ public class RagEvaluationService {
         List<RagEvalCaseResult> hits = results.stream()
                 .filter(RagEvalCaseResult::hit)
                 .toList();
+        //todo  假如有 3 个命中用例，它们的第一个相关结果分别排在第 2 位、第 1 位、第 4 位：  (2 + 1 + 4) / 3 = 2.33  这个值 越小越好，理想值是 1.0——意味着每次检索的第一个相关结果都排在第 1 位，用户一眼就能看到最相关的信息。值越大，说明用户需要往下翻更多条才能找到想要的结果。
         double averageFirstRelevantRank = hits.isEmpty()
                 ? 0.0
                 : hits.stream().mapToInt(RagEvalCaseResult::firstRelevantRank).average().orElse(0.0);
@@ -159,17 +160,49 @@ public class RagEvaluationService {
         }
     }
 
+//    private boolean isRelevant(SearchResult result, Set<String> expectedSources, List<String> expectedTerms) {
+//        // 第一优先级：来源匹配
+//        String source = result.source() == null ? "" : result.source().toLowerCase(Locale.ROOT);
+//        if (!expectedSources.isEmpty() && expectedSources.contains(source)) {
+//            return true;// 只要来源在 expectedSources 中就判定为相关
+//        }
+//        // 第二优先级：关键词匹配（兜底）
+//        String content = result.content() == null ? "" : result.content().toLowerCase(Locale.ROOT);
+//        return expectedTerms.stream()
+//                .filter(term -> term.length() >= 2) // 过滤掉过短的单字符
+//                .anyMatch(content::contains);// 内容中命中任意一个就算相关
+//    }
+
+
     private boolean isRelevant(SearchResult result, Set<String> expectedSources, List<String> expectedTerms) {
-        // 第一优先级：来源匹配
         String source = result.source() == null ? "" : result.source().toLowerCase(Locale.ROOT);
-        if (!expectedSources.isEmpty() && expectedSources.contains(source)) {
-            return true;// 只要来源在 expectedSources 中就判定为相关
-        }
-        // 第二优先级：关键词匹配（兜底）
         String content = result.content() == null ? "" : result.content().toLowerCase(Locale.ROOT);
-        return expectedTerms.stream()
-                .filter(term -> term.length() >= 2) // 过滤掉过短的单字符
-                .anyMatch(content::contains);// 内容中命中任意一个就算相关
+
+        double sourceScore = expectedSources != null
+                && !expectedSources.isEmpty()
+                && expectedSources.contains(source)
+                ? 1.0
+                : 0.0;
+
+        List<String> validTerms = expectedTerms == null
+                ? List.of()
+                : expectedTerms.stream()
+                .map(term -> term.toLowerCase(Locale.ROOT))
+                .filter(term -> term.length() >= 2)
+                .distinct()
+                .toList();
+
+        double termScore = 0.0;
+        if (!validTerms.isEmpty()) {
+            long matched = validTerms.stream()
+                    .filter(content::contains)
+                    .count();
+            termScore = matched / (double) validTerms.size();
+        }
+
+        double finalScore = 0.3 * sourceScore + 0.7 * termScore;
+
+        return finalScore >= 0.6;
     }
 
     private double ndcg(List<RagRetrievedItem> retrieved) {
