@@ -7,6 +7,7 @@ import com.mindbridge.agent.service.mcp.HttpExcelReportWriter;
 import com.mindbridge.agent.service.mcp.LocalExcelReportWriter;
 import com.mindbridge.agent.service.mcp.LogAlertNotifier;
 import com.mindbridge.agent.service.mcp.SmtpAlertNotifier;
+import java.util.concurrent.ThreadPoolExecutor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.task.TaskExecutor;
@@ -30,6 +31,22 @@ public class McpToolConfig {
         executor.setCorePoolSize(2);
         executor.setMaxPoolSize(6);
         executor.setQueueCapacity(200);
+        // 队列满时由调用方线程执行，避免高风险预警被静默丢弃
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.initialize();
+        return executor;
+    }
+
+    /** LLM 同步调用专用线程池，与 DB 操作线程池隔离，防止慢推理阻塞其他请求的准备阶段。 */
+    @Bean
+    public TaskExecutor aiCompleteExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setThreadNamePrefix("mindbridge-ai-");
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(50);
+        // 用户面向前端交互，队列满时快速失败让用户重试，避免 CallerRuns 拖垮 boundedElastic
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         executor.initialize();
         return executor;
     }

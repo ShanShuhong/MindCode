@@ -12,6 +12,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Lob;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.Instant;
 
 @Entity
@@ -67,6 +68,14 @@ public class PsychologicalReport {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private ToolStatus emailStatus = ToolStatus.SKIPPED;
+
+    /** 风险判定是否已完成，用于工具链状态门控。 */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private ToolStatus assessmentStatus = ToolStatus.PENDING;
+
+    @Version
+    private Long version;
 
     @Column(length = 500)
     private String toolError;
@@ -172,6 +181,18 @@ public class PsychologicalReport {
 
     public void setToolError(String toolError) {
         this.toolError = toolError;
+    }
+
+    public ToolStatus getAssessmentStatus() {
+        return assessmentStatus;
+    }
+
+    public void setAssessmentStatus(ToolStatus assessmentStatus) {
+        this.assessmentStatus = assessmentStatus;
+    }
+
+    public Long getVersion() {
+        return version;
     }
 
     public Instant getCreatedAt() {

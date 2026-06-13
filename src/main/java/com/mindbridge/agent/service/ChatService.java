@@ -7,6 +7,7 @@ import com.mindbridge.agent.domain.IntentType;
 import com.mindbridge.agent.domain.MessageRole;
 import com.mindbridge.agent.domain.PsychologicalReport;
 import com.mindbridge.agent.domain.RiskLevel;
+import com.mindbridge.agent.domain.ToolStatus;
 import com.mindbridge.agent.domain.UserAccount;
 import com.mindbridge.agent.dto.ChatRequest;
 import com.mindbridge.agent.dto.ChatStreamEvent;
@@ -130,10 +131,11 @@ public class ChatService {
 
     private Flux<ServerSentEvent<ChatStreamEvent>> streamPrepared(PreparedConversation prepared) {
         StringBuilder assistantReply = new StringBuilder();
+        //创建一个SSE事件，获取到Session的publicId，并发送给前端，前端可以根据这个publicId来区分不同的会话。
         Flux<ServerSentEvent<ChatStreamEvent>> meta = Flux.just(event(
                 "meta",
                 ChatStreamEvent.meta(prepared.session().getPublicId())));
-
+        //
         Flux<ServerSentEvent<ChatStreamEvent>> tokens = aiClient.stream(prepared.messages())
                 .doOnNext(assistantReply::append)
                 .map(token -> event("token", ChatStreamEvent.token(prepared.session().getPublicId(), token)))
@@ -200,6 +202,7 @@ public class ChatService {
         report.setRiskLevel(assessment.risk());
         report.setConfidence(assessment.confidence());
         report.setSummary(assessment.summary());
+        report.setAssessmentStatus(ToolStatus.SUCCESS);
         return reportRepository.save(report);
     }
 
