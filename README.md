@@ -8,6 +8,7 @@ MindBridge 是一个校园心理健康智能体
 - 数据闭环：咨询/风险消息写入数据库，高风险先写 Excel，再触发邮件或 HTTP MCP 预警。
 - Spring AI 模型接入：默认通过 `ollama` 调用项目模型，也可切到 `openai`；`mock` 只作为无模型离线演示。
 - 可替换知识库：默认本地轻量检索，可打开 Chroma 镜像和查询。
+- 多 Agent loop：每轮输入由 MemoryAgent、SupervisorAgent、KnowledgeAgent、RiskGuardianAgent 和回复 Agent 协作完成；多个 Agent 共享项目微调模型，但使用不同 prompt 和工具权限。
 
 大模型 LoRA 微调、合并、GGUF 转换和 Ollama 接入流程见：[docs/qwen25-7b-lora-finetune-guide.md](docs/qwen25-7b-lora-finetune-guide.md)。
 
@@ -23,13 +24,43 @@ src/main/java/com/mindbridge/agent
 ├── security               # 当前用户与认证查询
 └── service
     ├── ai                 # Spring AI 模型适配器、mock 客户端与 Prompt
+    ├── agent              # 多 Agent loop：记忆、路由、知识检索、风险守护与回复规划
     ├── knowledge          # 切块、检索、Chroma 网关
     └── mcp                # Excel 与邮件/HTTP 预警工具
 ```
 
+## Agent loop 与多 Agent 分工
+
+每轮对话进入一个有限步 agent loop，最多执行 8 步，防止心理安全场景中出现无限自主循环：
+
+```text
+MemoryAgent
+-> SupervisorAgent
+-> KnowledgeAgent
+-> RiskGuardianAgent
+-> CompanionAgent / CounselorAgent
+```
+
+各 Agent 分工：
+
+- `MemoryAgent`：读取 Redis 短期记忆；Redis 为空时从 MySQL 长期记忆恢复，并调用模型生成本轮记忆摘要。
+- `SupervisorAgent`：调用模型判断 `CHAT / CONSULT / RISK`，决定后续交给普通陪伴还是心理支持链路。
+- `KnowledgeAgent`：调用模型改写 Chroma/RAG 检索 query，并判断检索结果是否足够，不足时二次检索。
+- `RiskGuardianAgent`：调用模型做后台心理状态评估，同时保留高风险词库硬兜底。
+- `CompanionAgent`：调用模型生成普通聊天回复策略，并组装普通助手回复 prompt。
+- `CounselorAgent`：调用模型生成心理支持回复策略，并结合记忆、RAG、风险守护结果组装回复 prompt。
+
+最终回复仍通过 Spring AI 流式调用项目模型输出给学生端；后台风险报告、Excel 和预警工具链仍按安全规则执行。
+
 ## 快速启动
 
-当前目录已经本地安装好 JDK 17 和 Maven，Ollama 也可以通过脚本自动启动。最省事的方式是直接运行：
+运行环境要求：
+
+- JDK 17
+- Maven 3.9+
+- Ollama（使用本地模型时需要）
+
+最省事的方式是直接运行：
 
 ```bash
 cd MindBridge
@@ -53,17 +84,15 @@ cd MindBridge
 
 ```bash
 cd MindBridge
-JAVA_HOME="$PWD/.tools/amazon-corretto-17.jdk/Contents/Home" \
-  .tools/apache-maven-3.9.9/bin/mvn -Dmaven.repo.local=.m2/repository spring-boot:run
+mvn -Dmaven.repo.local=.m2/repository spring-boot:run
 ```
 
-也可以运行已经打好的 jar：
+也可以先打包，再运行 jar：
 
 ```bash
 cd MindBridge
-JAVA_HOME="$PWD/.tools/amazon-corretto-17.jdk/Contents/Home" \
-  .tools/amazon-corretto-17.jdk/Contents/Home/bin/java \
-  -jar target/mindbridge-agent-0.1.0.jar --server.address=127.0.0.1 --server.port=8080
+mvn -Dmaven.repo.local=.m2/repository package
+java -jar target/mindbridge-agent-0.1.0.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 默认使用 H2 文件数据库、Ollama 大模型、本地 Excel 文件和日志预警。页面左上角会显示当前模型模式；如果本机没有启动 Ollama，聊天接口会提示模型连接失败。首次启动会创建两个账号：
@@ -147,8 +176,7 @@ cd MindBridge
 ```bash
 cd MindBridge
 AI_PROVIDER=mock \
-JAVA_HOME="$PWD/.tools/amazon-corretto-17.jdk/Contents/Home" \
-  .tools/apache-maven-3.9.9/bin/mvn -Dmaven.repo.local=.m2/repository spring-boot:run
+mvn -Dmaven.repo.local=.m2/repository spring-boot:run
 ```
 
 也可以不用脚本，手动指定本地模型启动：
@@ -240,11 +268,49 @@ Excel 工具：
 
 - `MCP_EXCEL_MODE=local`：默认写入 `./data/mindbridge-reports.xlsx`
 - `MCP_EXCEL_MODE=http`：调用 `MCP_EXCEL_URL/write`
+- `MCP_EXCEL_MODE=mcp`：通过标准 Model Context Protocol Client 调用 MCP Server 暴露的 `mindbridge_write_excel_report` 工具
 
 邮件工具：
 
 - `MCP_EMAIL_MODE=log`：默认只记录日志，便于本地演示
 - `MCP_EMAIL_MODE=smtp`：使用 Spring Mail 发送
 - `MCP_EMAIL_MODE=http`：调用 `MCP_EMAIL_URL/send`
+- `MCP_EMAIL_MODE=mcp`：通过标准 Model Context Protocol Client 调用 MCP Server 暴露的 `mindbridge_send_risk_alert` 工具
+
+标准 MCP：
+
+- `MCP_SERVER_ENABLED=true`：启用 Spring AI MCP WebFlux Server，默认 SSE 端点为 `/sse`，消息端点为 `/mcp/messages`
+- `MCP_CLIENT_ENABLED=true`：启用 Spring AI MCP WebFlux Client，默认连接 `MCP_SERVER_URL`
+- `MCP_EMAIL_SERVER_DELIVERY_MODE=log|smtp`：MCP Server 收到邮件工具调用后的实际投递方式
 
 高风险链路按文档实现为：写入报告 -> 写入 Excel -> Excel 成功后发送预警 -> 更新状态。
+
+## RAG 评测指标
+
+项目内置 RAG 检索评测模块，可基于标注评测集统计：
+
+- `Recall@K`：相关知识是否出现在 TopK 检索结果中
+- `Precision@K`：TopK 返回片段中相关片段占比
+- `MRR`：第一个相关片段的平均倒数排名
+- `nDCG@K`：考虑排序位置的归一化检索质量
+- `Hit Rate`：至少命中一个相关片段的问题占比
+
+运行评测：
+
+```bash
+AI_PROVIDER=mock \
+USE_CHROMA=false \
+RAG_EVAL_ENABLED=true \
+RAG_EVAL_EXIT_AFTER_RUN=true \
+mvn spring-boot:run
+```
+
+默认评测集：`src/main/resources/rag-eval/mindbridge-rag-eval.json`
+
+默认输出报告：`target/rag-eval-report.json`
+
+评测集中的每条样本包含：
+
+- `question`：待检索问题
+- `expectedSources`：应该命中的知识库来源文件
+- `expectedTerms`：可辅助判定相关性的关键词

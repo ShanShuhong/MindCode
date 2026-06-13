@@ -4,6 +4,33 @@ server:
 spring:
   application:
     name: mindbridge-agent
+  ai:
+    mcp:
+      server:
+        enabled: ${MCP_SERVER_ENABLED:true}
+        name: mindbridge-mcp-server
+        version: 0.1.0
+        type: SYNC
+        instructions: "MindBridge MCP server exposes psychological report archival and high-risk alert tools."
+        sse-endpoint: ${MCP_SERVER_SSE_ENDPOINT:/sse}
+        sse-message-endpoint: ${MCP_SERVER_MESSAGE_ENDPOINT:/mcp/messages}
+        capabilities:
+          tool: true
+          resource: false
+          prompt: false
+          completion: false
+      client:
+        enabled: ${MCP_CLIENT_ENABLED:false}
+        initialized: ${MCP_CLIENT_INITIALIZED:true}
+        name: mindbridge-mcp-client
+        version: 0.1.0
+        type: SYNC
+        request-timeout: ${MCP_CLIENT_REQUEST_TIMEOUT:20s}
+        sse:
+          connections:
+            mindbridge-tools:
+              url: ${MCP_SERVER_URL:http://localhost:${SERVER_PORT:8080}}
+              sse-endpoint: ${MCP_SERVER_SSE_ENDPOINT:/sse}
   datasource:
     url: ${DB_URL:jdbc:h2:file:./data/mindbridge;MODE=MySQL;DATABASE_TO_LOWER=TRUE}
     username: ${DB_USERNAME:sa}
@@ -84,6 +111,12 @@ mindbridge:
     chroma-collection: ${CHROMA_COLLECTION:mindbridge_knowledge}
     chunk-size: ${KNOWLEDGE_CHUNK_SIZE:512}
     chunk-overlap: ${KNOWLEDGE_CHUNK_OVERLAP:64}
+  rag-eval:
+    enabled: ${RAG_EVAL_ENABLED:false}
+    dataset: ${RAG_EVAL_DATASET:classpath:rag-eval/mindbridge-rag-eval.json}
+    top-k: ${RAG_EVAL_TOP_K:4}
+    exit-after-run: ${RAG_EVAL_EXIT_AFTER_RUN:false}
+    output-path: ${RAG_EVAL_OUTPUT_PATH:target/rag-eval-report.json}
   mcp:
     excel:
       mode: ${MCP_EXCEL_MODE:local}
@@ -95,3 +128,4 @@ mindbridge:
       from: ${ALERT_MAIL_FROM:mindbridge-alerts@example.com}
       recipients: ${ALERT_MAIL_RECIPIENTS:counselor-alerts@example.com}
       max-retries: ${ALERT_MAIL_MAX_RETRIES:2}
+      mcp-server-delivery-mode: ${MCP_EMAIL_SERVER_DELIVERY_MODE:log}

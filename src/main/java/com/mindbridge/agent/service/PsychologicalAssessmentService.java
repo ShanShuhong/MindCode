@@ -8,13 +8,8 @@ import com.mindbridge.agent.service.ai.AiClient;
 import com.mindbridge.agent.service.ai.AiMessage;
 import com.mindbridge.agent.service.ai.PromptTemplates;
 import com.mindbridge.agent.service.ai.RiskLexicon;
-import java.time.Duration;
 import java.util.List;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 @Service
 /**
@@ -26,29 +21,14 @@ public class PsychologicalAssessmentService {
 
     private final AiClient aiClient;
     private final ObjectMapper objectMapper;
-    private final TaskExecutor aiCompleteExecutor;
 
-    public PsychologicalAssessmentService(AiClient aiClient,
-                                          ObjectMapper objectMapper,
-                                          @Qualifier("aiCompleteExecutor") TaskExecutor aiCompleteExecutor) {
+    public PsychologicalAssessmentService(AiClient aiClient, ObjectMapper objectMapper) {
         this.aiClient = aiClient;
         this.objectMapper = objectMapper;
-        this.aiCompleteExecutor = aiCompleteExecutor;
     }
 
     public PsychologyAssessment assess(String input) {
         return assess(input, List.of());
-    }
-
-    /**
-     * 异步心理评估，使用独立 AI 线程池，避免 LLM 阻塞调用阻塞 boundedElastic。
-     *
-     * <p>适用于需要线程池隔离的高并发场景。</p>
-     */
-    public Mono<PsychologyAssessment> assessAsync(String input, List<AiMessage> history) {
-        return Mono.fromCallable(() -> assess(input, history))
-                .subscribeOn(Schedulers.fromExecutor(aiCompleteExecutor))
-                .timeout(Duration.ofSeconds(20));
     }
 
     public PsychologyAssessment assess(String input, List<AiMessage> history) {

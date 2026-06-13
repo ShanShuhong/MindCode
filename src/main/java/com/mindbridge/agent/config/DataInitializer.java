@@ -6,10 +6,13 @@ import com.mindbridge.agent.service.knowledge.KnowledgeIngestionService;
 import java.util.Set;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 @Component
+@Order(Ordered.HIGHEST_PRECEDENCE)
 public class DataInitializer implements ApplicationRunner {
 
     private final UserAccountRepository userAccountRepository;
