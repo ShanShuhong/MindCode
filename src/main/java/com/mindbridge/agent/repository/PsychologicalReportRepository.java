@@ -22,4 +22,10 @@ public interface PsychologicalReportRepository extends JpaRepository<Psychologic
     /** Excel 写入记录页面只需要写入成功的报告。 */
     @EntityGraph(attributePaths = {"user", "session"})
     List<PsychologicalReport> findTop100ByExcelStatusOrderByCreatedAtDesc(ToolStatus excelStatus);
+
+    /**
+     * 查找所有处于指定 Excel 状态的报告。
+     * 启动补偿扫描用它找出重启后遗留在 PENDING 状态的报告。
+     */
+    List<PsychologicalReport> findByExcelStatus(ToolStatus excelStatus);
 }

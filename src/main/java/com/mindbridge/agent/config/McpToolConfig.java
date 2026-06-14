@@ -23,6 +23,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.reactive.function.client.WebClient;
 
+import java.util.concurrent.ThreadPoolExecutor;
+
 @Configuration
 /**
  * MCP 工具链配置。
@@ -39,6 +41,8 @@ public class McpToolConfig {
         executor.setCorePoolSize(2);
         executor.setMaxPoolSize(6);
         executor.setQueueCapacity(200);
+        executor.setRejectedExecutionHandler(
+                new ThreadPoolExecutor.CallerRunsPolicy());
         executor.initialize();
         return executor;
     }
