@@ -71,6 +71,9 @@ public class PsychologicalReport {
     @Column(length = 500)
     private String toolError;
 
+    @Column(nullable = false)
+    private int retryCount = 0;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -172,6 +175,14 @@ public class PsychologicalReport {
 
     public void setToolError(String toolError) {
         this.toolError = toolError;
+    }
+
+    public int getRetryCount() {
+        return retryCount;
+    }
+
+    public void setRetryCount(int retryCount) {
+        this.retryCount = retryCount;
     }
 
     public Instant getCreatedAt() {

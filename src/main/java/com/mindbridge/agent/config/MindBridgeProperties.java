@@ -314,6 +314,7 @@ public class MindBridgeProperties {
     public static class Mcp {
         private final Excel excel = new Excel();
         private final Email email = new Email();
+        private final ToolChain toolChain = new ToolChain();
 
         public Excel getExcel() {
             return excel;
@@ -321,6 +322,10 @@ public class MindBridgeProperties {
 
         public Email getEmail() {
             return email;
+        }
+
+        public ToolChain getToolChain() {
+            return toolChain;
         }
     }
 
@@ -411,6 +416,49 @@ public class MindBridgeProperties {
 
         public void setMcpServerDeliveryMode(String mcpServerDeliveryMode) {
             this.mcpServerDeliveryMode = mcpServerDeliveryMode;
+        }
+    }
+
+    public static class ToolChain {
+        /** 是否启用工具链定时重试补偿。 */
+        private boolean enabled = true;
+        /** 工具链最大重试次数，超过后不再重试。 */
+        private int maxRetries = 3;
+        /** PENDING 报告创建超过此秒数才被重试，避免与正常异步执行竞态。 */
+        private long pendingThresholdSeconds = 120;
+        /** 定时扫描间隔（毫秒），默认 5 分钟。 */
+        private long fixedDelayMs = 300_000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getMaxRetries() {
+            return maxRetries;
+        }
+
+        public void setMaxRetries(int maxRetries) {
+            this.maxRetries = maxRetries;
+        }
+
+        public long getPendingThresholdSeconds() {
+            return pendingThresholdSeconds;
+        }
+
+        public void setPendingThresholdSeconds(long pendingThresholdSeconds) {
+            this.pendingThresholdSeconds = pendingThresholdSeconds;
+        }
+
+        public long getFixedDelayMs() {
+            return fixedDelayMs;
+        }
+
+        public void setFixedDelayMs(long fixedDelayMs) {
+            this.fixedDelayMs = fixedDelayMs;
         }
     }
 }

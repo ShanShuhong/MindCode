@@ -99,6 +99,52 @@ public class ToolOrchestrationService {
     }
 
     /**
+     * 重试提交：将 FAILED 状态重置后再走异步工具链。
+     *
+     * <p>在独立事务中重置状态并递增重试次数，事务提交成功后再调用
+     * {@link #handleAsync(Long)} 执行实际工具链。
+     * 重试次数受 {@code mcp.tool-chain.max-retries} 限制。</p>
+     *
+     * @return {@code true} 如果已提交重试；{@code false} 如果已达重试上限或报告不存在
+     */
+    public boolean retryAsync(Long reportId) {
+        Boolean prepared = transactionTemplate.execute(status -> {
+            PsychologicalReport report = reportRepository.findById(reportId)
+                    .orElse(null);
+            if (report == null) {
+                log.warn("retryAsync: report not found for reportId={}", reportId);
+                return false;
+            }
+
+            int maxRetries = properties.getMcp().getToolChain().getMaxRetries();
+            if (report.getRetryCount() >= maxRetries) {
+                log.info("reportId={} reached maxRetries={}, giving up", reportId, maxRetries);
+                return false;
+            }
+
+            // 将失败的环节重置回初始状态，复用 handleAsync 的幂等逻辑
+            if (report.getExcelStatus() == ToolStatus.FAILED) {
+                report.setExcelStatus(ToolStatus.PENDING);
+                report.setEmailStatus(ToolStatus.SKIPPED);
+            } else if (report.getEmailStatus() == ToolStatus.FAILED) {
+                report.setEmailStatus(ToolStatus.SKIPPED);
+            }
+
+            report.setRetryCount(report.getRetryCount() + 1);
+            report.setToolError(null);
+            reportRepository.save(report);
+            log.info("Retry #{} prepared for reportId={}", report.getRetryCount(), reportId);
+            return true;
+        });
+
+        if (Boolean.TRUE.equals(prepared)) {
+            handleAsync(reportId);
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * 同步执行工具链（供直接调用场景）。
      *
      * <p>Excel 和邮件在同一个 @Transactional 内完成，保留原有语义。</p>

@@ -28,4 +28,16 @@ public interface PsychologicalReportRepository extends JpaRepository<Psychologic
      * 启动补偿扫描用它找出重启后遗留在 PENDING 状态的报告。
      */
     List<PsychologicalReport> findByExcelStatus(ToolStatus excelStatus);
+
+    /**
+     * 查找指定 Excel 状态且创建时间早于给定时间的报告。
+     * 定时重试用它找出长时间卡在 PENDING 状态的报告，避免与正常执行竞态。
+     */
+    List<PsychologicalReport> findByExcelStatusAndCreatedAtBefore(ToolStatus excelStatus, java.time.Instant createdBefore);
+
+    /**
+     * 查找指定 Excel 状态且重试次数未达上限的报告。
+     * 定时重试用它找出 FAILED 但仍可重试的报告。
+     */
+    List<PsychologicalReport> findByExcelStatusAndRetryCountLessThan(ToolStatus excelStatus, int maxRetries);
 }
