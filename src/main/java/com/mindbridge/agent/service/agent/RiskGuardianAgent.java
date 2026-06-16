@@ -34,15 +34,9 @@ public class RiskGuardianAgent implements MindBridgeAgent {
 
     @Override
     public AgentDecision act(AgentContext context) {
+        // 模型现在会结合上下文做语义判断，不再用意图类型强制覆盖评估结果。
+        // 关键词仅在模型不可用时作为 heuristic 兜底，正常路径信任模型判断。
         PsychologyAssessment assessment = assessmentService.assess(context.modelInput(), context.modelHistory());
-        if (context.intent() == IntentType.RISK && assessment.risk() != RiskLevel.HIGH) {
-            assessment = new PsychologyAssessment(
-                    assessment.emotion(),
-                    Math.max(assessment.emotionScore(), 4.0),
-                    RiskLevel.HIGH,
-                    assessment.confidence(),
-                    assessment.summary());
-        }
         context.setAssessment(assessment);
         context.setRiskLevel(assessment.risk());
         context.markRiskAssessed();

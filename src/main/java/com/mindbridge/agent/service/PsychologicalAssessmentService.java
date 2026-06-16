@@ -32,20 +32,12 @@ public class PsychologicalAssessmentService {
     }
 
     public PsychologyAssessment assess(String input, List<AiMessage> history) {
-        // 高风险词库是硬规则，优先于模型判断，保证明显自伤/伤人信号不会被漏掉。
-        if (RiskLexicon.hasHighRiskSignal(input.toLowerCase())) {
-            return new PsychologyAssessment(
-                    EmotionLabel.HIGH_RISK,
-                    4.0,
-                    RiskLevel.HIGH,
-                    0.95,
-                    "Explicit high-risk signal detected.");
-        }
+        // 优先让 AI 模型结合上下文做语义判断，避免“旅鼠集体自杀”这类非自指表达被关键词误判。
+        // 模型不可用时才降级为关键词兜底，保证极端情况下的安全覆盖。
         try {
             String raw = aiClient.complete(PromptTemplates.psychologyPrompt(history, input));
             return normalize(parseJson(raw));
         } catch (Exception ignored) {
-            // 模型输出格式异常或调用失败时，使用关键词兜底，保证报告链路仍可运行。
             return heuristic(input);
         }
     }
@@ -84,6 +76,12 @@ public class PsychologicalAssessmentService {
 
     private PsychologyAssessment heuristic(String input) {
         String normalized = input.toLowerCase();
+        // 模型不可用时，高风险词库作为硬兜底，保证明显自伤/伤人信号不会被漏掉。
+        if (RiskLexicon.hasHighRiskSignal(normalized)) {
+            return new PsychologyAssessment(
+                    EmotionLabel.HIGH_RISK, 4.0, RiskLevel.HIGH, 0.95,
+                    "Fallback: explicit high-risk keyword detected.");
+        }
         if (containsAny(normalized, "抑郁", "低落", "压抑", "崩溃", "难过", "depress", "hopeless")) {
             return new PsychologyAssessment(EmotionLabel.DEPRESSED, 3.1, RiskLevel.MEDIUM, 0.75, "Low mood keywords detected.");
         }
